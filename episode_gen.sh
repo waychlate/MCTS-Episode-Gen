@@ -17,11 +17,9 @@ module load python/3.11
 
 cd /home/khek.do/MCTS-Episode-Gen/
 
-python -m venv .venv
-
+# venv is set up once by hand before submitting (python -m venv .venv && pip install -r requirements.txt);
+# 80 array tasks installing into one shared venv at once can corrupt it.
 source .venv/bin/activate
-pip install --upgrade pip
-pip install -r requirements.txt
 
 python -u episode_gen.py     # Python uses its own internal pooling to fill the 10 cores
 

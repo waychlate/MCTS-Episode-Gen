@@ -38,7 +38,7 @@ TARGET_EPISODES = [
     {"split": "test",  "ep_num": 776},
 ]
 
-def get_min_ttc(obs, lane_id, num_lanes=4):
+def get_lane_ttcs(obs, lane_id, num_lanes=4):
     """Calculates min TTC across lanes, zeroing out boundary padding and selecting ego speed index 1."""
     obs_clean = obs.copy()
 
@@ -59,9 +59,9 @@ def get_min_ttc(obs, lane_id, num_lanes=4):
             earliest_crash_time = (risky_steps[0] + 1) * 0.2
             lane_ttcs.append(earliest_crash_time)
         else:
-            lane_ttcs.append(15.0)
+            lane_ttcs.append(21.0)  # M+1: past the 20s horizon, distinct from the last bin (20.0)
 
-    return min(lane_ttcs)
+    return lane_ttcs  # [left, ego, right]; off-road lanes are 21.0
 
 def get_seed_for_episode(csv_path, fallback_ep_num):
     """Reads the exact seed from an existing CSV file if present, else computes fallback."""
@@ -85,7 +85,6 @@ def make_env():
             "collision_reward": -1.0,
             "high_speed_reward": 0.4,
             "right_lane_reward": 0.1,
-            "target_speeds": [15, 22, 30],
             "lane_change_reward": -0.1,
             "vehicles_count": 30,
             "lanes_count": 4,
@@ -95,7 +94,7 @@ def make_env():
             "normalize_reward": False,
             "observation": {
                 "type": "TimeToCollision",
-                "horizon": 15,
+                "horizon": 20,
             },
         },
         render_mode="rgb_array"
@@ -142,7 +141,7 @@ def process_single_episode(item):
             while not (done or truncated):
                 action = agent.act(obs)
                 ego = env.unwrapped.vehicle
-                current_ttc = get_min_ttc(obs, ego.lane_index[2])
+                lane_ttcs = get_lane_ttcs(obs, ego.lane_index[2])
 
                 step_entry = {
                     "seed": actual_seed,
@@ -151,7 +150,7 @@ def process_single_episode(item):
                     "lane_id": ego.lane_index[2],
                     "action": action,
                     "target_speed": ego.target_speed,
-                    "obs_ttc": current_ttc,
+                    "obs_ttc": min(lane_ttcs), "ttc_left": lane_ttcs[0], "ttc_ego": lane_ttcs[1], "ttc_right": lane_ttcs[2],
                 }
                 step_entry.update(ego.to_dict())
 

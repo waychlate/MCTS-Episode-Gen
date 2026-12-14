@@ -9,10 +9,10 @@ import pandas as pd
 from rl_agents.agents.tree_search.mcts import MCTSAgent
 
 
-OUTPUT_DIRECTORY = "/blue/iruchkin/khek.do/inc_ttc_variation"
+OUTPUT_DIRECTORY = "/blue/iruchkin/khek.do/dataset_eps_1000_200steps_M+1"
 MAX_EPISODES_TO_GENERATE = 2000 # Total episodes in output/
 EPISODES_TO_GENERATE = 100 # Num of episodes for the script to generate
-ENV_DURATION = 200 # Training: 20
+ENV_DURATION = 40 # seconds; x policy_frequency 5 = 200 steps
 AGENT_BUDGET = 150 # Training: 150
 
 def get_next_episode_index(directory="output/"):
@@ -40,7 +40,7 @@ def get_next_episode_index(directory="output/"):
         time.sleep(0.1) 
         return get_next_episode_index(directory)
 
-def get_min_ttc(obs, lane_id, num_lanes=4):
+def get_lane_ttcs(obs, lane_id, num_lanes=4):
     # Copy the observation to avoid modifying the original state
     obs_clean = obs.copy()
 
@@ -63,16 +63,16 @@ def get_min_ttc(obs, lane_id, num_lanes=4):
         risky_steps = np.where(timeline > 0)[0]
         
         if len(risky_steps) > 0:
-            # The time dimension has size 75 (horizon 15 * policy_frequency 5)
+            # The time dimension has size 100 (horizon 20 * policy_frequency 5)
             # Convert 0-indexed step to seconds by multiplying by 0.2s per step
             earliest_crash_time = (risky_steps[0] + 1) * 0.2
             lane_ttcs.append(earliest_crash_time)
         else:
             # No risk detected in this lane over the entire horizon
-            lane_ttcs.append(15.0)
+            lane_ttcs.append(21.0)  # M+1: past the 20s horizon, distinct from the last bin (20.0)
 
     # Take the min across all lanes
-    return min(lane_ttcs)
+    return lane_ttcs  # [left, ego, right]; off-road lanes are 21.0
 
 
 
@@ -84,7 +84,6 @@ env = gym.make(
         "collision_reward": -1.0,     # default: -1.0
         "high_speed_reward": 0.4,      # default: 0.4
         "right_lane_reward": 0.1,     # default: 0.1
-        "target_speeds": [15, 22, 30], # increased speed variety
         "lane_change_reward": -0.1,
 
         "vehicles_count": 30,          # increased density from 20 to 30
@@ -98,7 +97,7 @@ env = gym.make(
 
         "observation": {
             "type": "TimeToCollision",
-            "horizon": 15,             # increased horizon from 10 to 15
+            "horizon": 20,             # increased horizon from 15 to 20
         },
 
     },
@@ -152,7 +151,7 @@ while (episodes_saved < EPISODES_TO_GENERATE):
             action = agent.act(obs)
 
             ego = env.unwrapped.vehicle
-            current_ttc = get_min_ttc(obs, ego.lane_index[2])
+            lane_ttcs = get_lane_ttcs(obs, ego.lane_index[2])
 
             step_entry = {
                 "seed": seed,
@@ -161,7 +160,7 @@ while (episodes_saved < EPISODES_TO_GENERATE):
                 "lane_id": ego.lane_index[2],
                 "action": action,
                 "target_speed": ego.target_speed,
-                "obs_ttc": current_ttc,
+                "obs_ttc": min(lane_ttcs), "ttc_left": lane_ttcs[0], "ttc_ego": lane_ttcs[1], "ttc_right": lane_ttcs[2],
             }
 
             step_entry.update(ego.to_dict())
