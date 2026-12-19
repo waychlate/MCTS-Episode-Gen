@@ -10,7 +10,7 @@ from plotly.subplots import make_subplots
 import streamlit as st
 
 from dashboard.data import (ACTION_NAMES, discover_datasets, manifest, orphan_visuals,
-                            overlapping_seeds, read_episode, summarize)
+                            overlapping_seeds, read_episode, summarize, ttc_jumps)
 
 
 st.set_page_config(page_title="MCTS · Episode Lab", page_icon="🛣️", layout="wide")
@@ -37,6 +37,11 @@ def load_visuals(path, modified, size):
         raise ValueError("Expected uint8 RGB frames with shape (T, H, W, 3)")
     frames.flags.writeable = False
     return frames
+
+
+@st.cache_data(show_spinner="Scanning episodes for TTC jumps…", max_entries=8)
+def find_jumps(paths, min_jump):
+    return ttc_jumps(paths, min_jump)
 
 
 def chart(figure, **kwargs):
@@ -185,6 +190,69 @@ def explorer(filtered, frequency, threshold):
                        file_name=Path(path).name, mime="text/csv")
 
 
+def jumps(filtered):
+    st.subheader("TTC jumps")
+    st.caption("Steps where observed TTC changes sharply from the previous step. "
+               "Before is the previous row, after is the row where the jump lands.")
+    valid = filtered.loc[filtered.valid_csv]
+    left, right = st.columns([2, 3])
+    min_jump = left.slider("Minimum jump (s)", .2, 20.8, 5., .2)
+    kind = right.radio("Show", ["All jumps", "Lane change", "Target-speed change", "Neither"], horizontal=True,
+                       help="Neither usually means a car in a neighbouring lane started or stopped counting.")
+    found = find_jumps(tuple(valid.csv_path), min_jump)
+    found = found.merge(valid[["csv_path", "episode_id", "visual_path"]], on="csv_path")
+    if kind == "Lane change":
+        found = found.loc[found.lane_change]
+    elif kind == "Target-speed change":
+        found = found.loc[found.speed_change]
+    elif kind == "Neither":
+        found = found.loc[~found.lane_change & ~found.speed_change]
+    found = found.reset_index(drop=True)
+    metric_row([("Jumps", f"{len(found):,}"), ("Episodes with a jump", f"{found.csv_path.nunique():,}"),
+                ("With a lane change", f"{found.lane_change.mean():.0%}" if len(found) else "–"),
+                ("With a target-speed change", f"{found.speed_change.mean():.0%}" if len(found) else "–")])
+    if found.empty:
+        st.info("No jumps match. Lower the minimum jump or widen the filters.")
+        return
+    st.dataframe(found[["episode_id", "step", "before", "after", "jump", "lane_change", "speed_change"]], hide_index=True,
+                 width="stretch", height=220,
+                 column_config={c: st.column_config.NumberColumn(format="%.1f") for c in ["before", "after", "jump"]})
+
+    key = "jump_index"
+    st.session_state[key] = min(st.session_state.get(key, 0), len(found) - 1)
+
+    def move(delta):
+        st.session_state[key] = max(0, min(len(found) - 1, st.session_state[key] + delta))
+
+    back, forward, _ = st.columns([1, 1, 7])
+    back.button("← Previous jump", on_click=move, args=(-1,))
+    forward.button("Next jump →", on_click=move, args=(1,))
+    idx = st.slider("Jump", 0, len(found) - 1, key=key) if len(found) > 1 else 0
+    jump = found.iloc[idx]
+    st.caption(f"Jump {idx + 1} of {len(found)} · {jump.episode_id} · TTC {jump.before:g} → {jump.after:g} s"
+               + (" · lane change" if jump.lane_change else "") + (" · target-speed change" if jump.speed_change else ""))
+    try:
+        stat = Path(jump.csv_path).stat()
+        df = load_csv(jump.csv_path, stat.st_mtime_ns, stat.st_size)
+        stat = Path(jump.visual_path).stat()
+        frames = load_visuals(jump.visual_path, stat.st_mtime_ns, stat.st_size)
+    except Exception as exc:
+        st.error(f"Cannot load this episode: {exc}")
+        return
+    lanes = [c for c in ["ttc_left", "ttc_ego", "ttc_right"] if c in df]
+    for label, r in [("Before", jump.row - 1), ("After", jump.row)]:
+        row = df.iloc[r]
+        st.markdown(f"**{label}** · step {row.step:g}")
+        metric_row([("Observed TTC", f"{row.obs_ttc:g} s"),
+                    ("Left / ego / right TTC", " / ".join(f"{row[c]:g}" for c in lanes) if lanes else "not logged"),
+                    ("Lane", f"{row.lane_id:g}"), ("Speed · target", f"{row.speed:.1f} · {row.target_speed:g} m/s"),
+                    ("Action", ACTION_NAMES.get(row.action, str(row.action)))])
+        if r < len(frames):
+            st.image(frames[r], width="stretch")
+        else:
+            st.warning("No matching visual frame for this row.")
+
+
 def quality(summary, files):
     st.subheader("Dataset integrity")
     st.caption("Checks cover the entire selected dataset, regardless of episode filters. "
@@ -226,6 +294,7 @@ def main():
             index_episodes.clear()
             load_csv.clear()
             load_visuals.clear()
+            find_jumps.clear()
     try:
         files = manifest(dataset)
         summary = index_episodes(files, str(dataset))
@@ -261,12 +330,14 @@ def main():
                 (f"Episodes below {threshold:g} s TTC", str(int(valid.min_ttc.lt(threshold).sum())))])
     st.download_button("Export filtered episode summaries", filtered.drop(columns=["csv_path", "visual_path"]).to_csv(index=False),
                        file_name=f"{dataset.name}_summary.csv", mime="text/csv")
-    view = st.radio("View", ["Overview", "Episode explorer", "Data quality"], horizontal=True,
+    view = st.radio("View", ["Overview", "Episode explorer", "TTC jumps", "Data quality"], horizontal=True,
                     label_visibility="collapsed")
     if view == "Overview":
         overview(filtered)
     elif view == "Episode explorer":
         explorer(filtered, frequency, threshold)
+    elif view == "TTC jumps":
+        jumps(filtered)
     else:
         quality(summary, files)
     with st.expander("How to interpret these metrics"):

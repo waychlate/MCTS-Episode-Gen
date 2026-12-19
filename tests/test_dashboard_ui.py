@@ -34,6 +34,10 @@ class DashboardUITests(unittest.TestCase):
             self.assertEqual(app.slider[0].value, 1)
             app.slider[0].set_value(2).run()
             self.assertEqual(app.slider[0].value, 2)
+            app.radio[0].set_value("TTC jumps").run()
+            self.assertFalse(app.exception)
+            self.assertEqual([app.metric[-10].value, app.metric[-5].value], ["15 s", "1 s"])  # before, after
+            self.assertEqual(len(app.image), 2)
             app.radio[0].set_value("Data quality").run()
             self.assertFalse(app.exception)
             self.assertTrue(app.success)

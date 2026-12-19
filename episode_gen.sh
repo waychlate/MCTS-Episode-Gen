@@ -21,7 +21,7 @@ cd /home/khek.do/MCTS-Episode-Gen/
 # 80 array tasks installing into one shared venv at once can corrupt it.
 source .venv/bin/activate
 
-python -u episode_gen.py     # Python uses its own internal pooling to fill the 10 cores
+python -u episode_gen.py     # each array task claims episode numbers via placeholder files until 2000 exist
 
 echo "Job End"
 date

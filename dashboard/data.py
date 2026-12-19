@@ -12,15 +12,25 @@ REQUIRED = {"seed", "episode", "step", "lane_id", "action", "target_speed",
             "obs_ttc", "vx", "vy", "reward", "crashed"}
 
 
+SPLIT_NAMES = {"train", "training", "val", "valid", "validation", "test", "testing", "eval"}
+
+
+def _is_dataset(path):
+    """Episodes directly inside (flat dataset or a split), or inside split-named subfolders.
+    A flat dataset folder looks like a split, so only split names count as splits."""
+    return any(path.glob("episode_*_data.csv")) or any(
+        p.is_dir() and p.name.lower() in SPLIT_NAMES and any(p.glob("episode_*_data.csv"))
+        for p in path.iterdir())
+
+
 def discover_datasets(root):
-    """Support a dataset root, a split directory, or a parent of datasets."""
+    """Support a dataset root, a split directory, or a parent of flat or split datasets."""
     root = Path(root).expanduser().resolve()
     if not root.is_dir():
         return []
-    if any(root.glob("episode_*_data.csv")) or any(root.glob("*/episode_*_data.csv")):
+    if _is_dataset(root):
         return [root]
-    return sorted(p for p in root.iterdir() if p.is_dir() and (
-        any(p.glob("episode_*_data.csv")) or any(p.glob("*/episode_*_data.csv"))))
+    return sorted(p for p in root.iterdir() if p.is_dir() and _is_dataset(p))
 
 
 def manifest(dataset):
@@ -111,6 +121,22 @@ def summarize(files, dataset):
         row["issues"] = "; ".join(issues)
         rows.append(row)
     return pd.DataFrame(rows)
+
+
+JUMP_COLUMNS = ["csv_path", "row", "step", "before", "after", "jump", "lane_change", "speed_change"]
+
+
+def ttc_jumps(paths, min_jump):
+    """One record per step whose obs_ttc differs from the previous step by at least min_jump."""
+    rows = []
+    for path in paths:
+        df = pd.read_csv(path, usecols=["step", "lane_id", "target_speed", "obs_ttc"])
+        ttc, lane, target = df.obs_ttc.to_numpy(), df.lane_id.to_numpy(), df.target_speed.to_numpy()
+        for i in np.flatnonzero(np.abs(np.diff(ttc)) >= min_jump - 1e-9) + 1:
+            rows.append(dict(csv_path=path, row=int(i), step=int(df.step.iloc[i]), before=ttc[i - 1],
+                             after=ttc[i], jump=abs(ttc[i] - ttc[i - 1]), lane_change=bool(lane[i] != lane[i - 1]),
+                             speed_change=bool(target[i] != target[i - 1])))
+    return pd.DataFrame(rows, columns=JUMP_COLUMNS)
 
 
 def orphan_visuals(files):

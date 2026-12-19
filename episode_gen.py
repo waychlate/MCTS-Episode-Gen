@@ -7,17 +7,17 @@ import highway_env
 import numpy as np
 import pandas as pd
 from rl_agents.agents.tree_search.mcts import MCTSAgent
+from ttc import exact_ttc
 
 
-OUTPUT_DIRECTORY = "/blue/iruchkin/khek.do/dataset_eps_1000_200steps_M+1"
+OUTPUT_DIRECTORY = "/blue/iruchkin/khek.do/dataset_eps_2000_200steps_ttc_exact"
 MAX_EPISODES_TO_GENERATE = 2000 # Total episodes in output/
 EPISODES_TO_GENERATE = 100 # Num of episodes for the script to generate
 ENV_DURATION = 40 # seconds; x policy_frequency 5 = 200 steps
 AGENT_BUDGET = 150 # Training: 150
 
 def get_next_episode_index(directory="output/"):
-    if not os.path.exists(directory):
-        os.makedirs(directory)
+    os.makedirs(directory, exist_ok=True)   # 80 array tasks start at once
 
     pattern = re.compile(r"^episode_(\d+)_(data\.csv|placeholder)$")
 
@@ -161,6 +161,8 @@ while (episodes_saved < EPISODES_TO_GENERATE):
                 "action": action,
                 "target_speed": ego.target_speed,
                 "obs_ttc": min(lane_ttcs), "ttc_left": lane_ttcs[0], "ttc_ego": lane_ttcs[1], "ttc_right": lane_ttcs[2],
+                # continuous frozen-motion TTC along each car's direction of motion (ttc.py)
+                "ttc_exact": exact_ttc(env),
             }
 
             step_entry.update(ego.to_dict())

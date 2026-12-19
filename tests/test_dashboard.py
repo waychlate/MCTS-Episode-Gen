@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 from dashboard.data import (discover_datasets, manifest, orphan_visuals,
-                            overlapping_seeds, summarize, visual_metadata)
+                            overlapping_seeds, summarize, ttc_jumps, visual_metadata)
 
 
 class DatasetTests(unittest.TestCase):
@@ -74,6 +74,22 @@ class DatasetTests(unittest.TestCase):
         self.assertEqual(row.missing_values, 1)
         self.assertIn("Non-finite", row.issues)
         self.assertIn("consecutive", row.issues)
+
+    def test_flat_dataset_beside_split_dataset_is_discovered_separately(self):
+        self.episode()
+        flat = self.root / "flat"
+        flat.mkdir()
+        (flat / "episode_0001_data.csv").write_text(self.episode(number=2).read_text())
+        self.assertEqual(discover_datasets(self.root), [flat, self.dataset])
+        self.assertEqual(discover_datasets(flat), [flat])
+
+    def test_ttc_jumps_finds_large_changes_and_lane_changes(self):
+        path = str(self.episode())  # obs_ttc 15 -> 1.2 -> 3, lane 0 -> 0 -> 1
+        jumps = ttc_jumps([path], 1.8)
+        self.assertEqual(jumps[["row", "before", "after", "lane_change", "speed_change"]].values.tolist(),
+                         [[1, 15., 1.2, False, False], [2, 1.2, 3., True, False]])
+        self.assertEqual(len(ttc_jumps([path], 5)), 1)
+        self.assertTrue(ttc_jumps([path], 20).empty)
 
 
 if __name__ == "__main__":
